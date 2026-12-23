@@ -115,7 +115,7 @@ plugins, published environment, fixed workspace path or particular model is requ
   ordinary tests. Use one Gunicorn worker unless concurrency/signing/storage are redesigned.
 
 ## Betty test deployment: reference only, approval required
-- Test address: `192.168.1.80:8790`; container: `homelab-hub-redesign`.
+- Test access: configured authenticated Traefik HTTPS hostname; container: `homelab-hub-redesign`. Legacy host port 8790 is accepted only as a migration starting point; new deployments publish no host port.
 - Source: `/mnt/cache/appdata/homelab-hub-redesign-source`.
 - Data: `/mnt/cache/appdata/homelab-hub-redesign-data`.
 - Private env: `/mnt/cache/appdata/homelab-hub-redesign-config/phase3.env` (never commit values).
@@ -126,7 +126,7 @@ plugins, published environment, fixed workspace path or particular model is requ
   publishes no host port. Shared token/ranges live in the private
   `scanner-test.env` (mode 600), never in Git or command output.
   It builds, takes/verifies an online SQLite backup, retains the stopped previous container,
-  starts the test image on host 8790 and health-checks it. No automatic database restoration.
+  starts the test image on the private bridge with no host port, and health-checks it internally and from Traefik. Verify the authenticated HTTPS route before deploying. No automatic database restoration.
 - Retained rollback containers share the data volume; they are not frozen database backups.
   Do not delete them to eliminate reconciliation discrepancies.
 - Images predating migration 010 cannot start normally against revision 010. Cross-migration

@@ -342,7 +342,7 @@ application separate.
 
 | Item | Location/value |
 |------|----------------|
-| Test address | `192.168.1.80:8790` |
+| Test address | Configured authenticated Traefik HTTPS hostname (legacy port `8790` only before migration) |
 | Source | `/mnt/cache/appdata/homelab-hub-redesign-source` |
 | Persistent data | `/mnt/cache/appdata/homelab-hub-redesign-data` |
 | Test database | Data directory's `homelab-hub.db`, mounted at `/data/homelab-hub.db` |
@@ -365,17 +365,14 @@ deliberate minimum-privilege first test. See
 [scanner-betty-test-deployment.md](scanner-betty-test-deployment.md) for the exact
 token-generation, deployment, verification and first-scan sequence.
 
-The test mapping is host **8790** → container-internal 8000. That does not authorize
-any operation on the original host-port-8000 installation. Do not deploy automatically:
-obtain explicit approval for the actual deployment, even though a script exists.
+The previous test mapping was host **8790** → container-internal 8000. New deployments publish no host port; Traefik must share the scanner bridge and provide an authenticated HTTPS route to the web container on port 8000. Verify that route in the browser before deployment. This does not authorize any operation on the original host-port-8000 installation. Do not deploy automatically: obtain explicit approval for the actual deployment, even though a script exists.
 
-On Betty, only after approval, use `bash scripts/deploy-betty-test.sh` from the source
-checkout. It validates branch/paths/private env permissions and test port, ensures the
+On Betty, only after approval, verify a clean checkout, fetch and fast-forward the development branch **before** running `bash scripts/deploy-betty-test.sh` from the source checkout. It validates branch/paths/private env permissions and the legacy or private port configuration, ensures the
 private scanner bridge, optionally verifies the running test scanner and shared env,
 fast-forwards source, builds a revision-tagged image, takes an **online SQLite backup
 using Python's backup API**, checks its integrity, retains the stopped previous
-container with restart disabled, starts the new test container on the private bridge
-and health-checks both the application and web-to-scanner connectivity. It does not
+container with restart disabled, starts the new test container on the private bridge with no published host port,
+and health-checks the application internally, from Traefik, and for web-to-scanner connectivity. A pre-replacement check verifies that Traefik can reach the current container. It does not
 delete older rollback containers, publish scanner port 8791 or automatically restore
 a database on failure. A missing `scanner-test.env` keeps the prior behavior with
 network discovery disabled.
@@ -388,7 +385,7 @@ other than the dedicated test bridge.
 Backups are retained in the data directory with names such as
 `homelab-hub-before-<revision>-<UTC timestamp>.db`. Previous containers reference the
 same persistent volume: retaining an old container does **not** freeze the database.
-Do not restart it blindly after a migration. On failure preserve logs, image identity,
+Do not restart it blindly after a migration; if the prior container publishes port 8790, a rollback would restore direct access and must be reviewed. On failure preserve logs, image identity,
 backup identity and current data; request approval for the appropriate recovery.
 Restoring an older database is destructive and requires explicit approval. Across
 migration 010, restore the matching pre-migration backup **and** previous image.

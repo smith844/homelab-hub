@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy HomeLab-Hub's TEST instance on Unraid Betty (host port 8790).
+# Deploy HomeLab-Hub's TEST instance on Unraid Betty behind Traefik (no host port).
 # Never touches the original port-8000 instance.
 set -Eeuo pipefail
 
@@ -9,7 +9,8 @@ CONFIG_DIR="/mnt/cache/appdata/homelab-hub-redesign-config"
 FOLDERVIEW="/boot/config/plugins/folderview.plus/docker.json"
 CONTAINER="homelab-hub-redesign"
 BRANCH="feature/homelab-redesign"
-PORT="8790"
+LEGACY_PORT="8790"
+TRAEFIK_CONTAINER="traefik-proxy"
 NETWORK="homelab-hub-nmap-test-net"
 SCANNER_CONTAINER="homelab-hub-nmap-test"
 SCANNER_ENV="$CONFIG_DIR/scanner-test.env"
@@ -31,7 +32,7 @@ ensure_network() {
             || fail "Could not create private scanner network '$NETWORK'"
     fi
 }
-command -v git >/dev/null && command -v docker >/dev/null && command -v curl >/dev/null || fail "git, docker and curl are required"
+command -v git >/dev/null && command -v docker >/dev/null || fail "git and docker are required"
 [[ -d "$SOURCE_DIR/.git" ]] || fail "Missing Git checkout: $SOURCE_DIR"
 [[ -d "$DATA_DIR" && -f "$DATA_DIR/homelab-hub.db" ]] || fail "Missing persistent database; refusing to create a fresh one"
 [[ -r "$FOLDERVIEW" ]] || fail "FolderView file unavailable: $FOLDERVIEW"
@@ -74,7 +75,19 @@ docker build -t "$IMAGE" .
 # The running container has Python and SQLite's online-backup API.
 [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]] || fail "Expected running test container '$CONTAINER' not found"
 [[ "$(docker inspect -f '{{.Config.Image}}' "$CONTAINER")" == homelab-hub-redesign:* ]] || fail "Unexpected container image"
-[[ "$(docker inspect -f '{{(index .HostConfig.PortBindings "8000/tcp" 0).HostPort}}' "$CONTAINER")" == "$PORT" ]] || fail "Existing port differs from expected $PORT"
+# Accept only the previous 8790 deployment or an already-private deployment.
+[[ "$(docker inspect -f '{{.HostConfig.PublishAllPorts}}' "$CONTAINER")" == false ]] \
+    || fail "Unexpected publish-all setting on existing test container"
+bindings="$(docker inspect -f '{{range $port, $bindings := .HostConfig.PortBindings}}{{range $bindings}}{{printf "%s=%s\n" $port .HostPort}}{{end}}{{end}}' "$CONTAINER")"
+[[ -z "$bindings" || "$bindings" == "8000/tcp=$LEGACY_PORT" ]] \
+    || fail "Unexpected port bindings on existing test container"
+# Do not withdraw direct access until the reverse proxy can reach the live app.
+docker inspect -f '{{json .NetworkSettings.Networks}}' "$TRAEFIK_CONTAINER" \
+    | grep -q "\"$NETWORK\"" \
+    || fail "Traefik is not attached to '$NETWORK'"
+docker exec "$TRAEFIK_CONTAINER" wget -qO- "http://$CONTAINER:8000/api/health" \
+    | grep -q '"status":"ok"' \
+    || fail "Traefik cannot reach the current web container; confirm the HTTPS route before deploying"
 BACKUP="/data/homelab-hub-before-$SHA-$STAMP.db"
 printf 'Creating SQLite backup...\n'
 docker exec -i -e HLH_BACKUP_PATH="$BACKUP" "$CONTAINER" python - <<'PY'
@@ -104,7 +117,6 @@ printf 'Starting new test container...\n'
 run_args=(
     run -d
     --name "$CONTAINER"
-    --publish "$PORT:8000"
     --volume "$DATA_DIR:/data"
     --mount "type=bind,source=$FOLDERVIEW,target=/config/folderview-docker.json,readonly"
     --network "$NETWORK"
@@ -124,11 +136,15 @@ if ! docker "${run_args[@]}"; then
     fail "New container failed to start. Old stopped container: $PREVIOUS. Database may already have migrated; restore matching backup before rollback."
 fi
 NEW_STARTED=1
+published_ports="$(docker port "$CONTAINER")" || fail "Could not inspect new container ports"
+[[ -z "$published_ports" ]] || fail "Unexpected published ports on the new web container"
 
 printf 'Checking application health...\n'
 healthy=0
 for _ in $(seq 1 30); do
-    if curl --max-time 2 --silent --fail "http://127.0.0.1:$PORT/api/health" | grep -q '"status":"ok"'; then
+    if docker exec "$CONTAINER" python -c \
+        'import json,urllib.request; raise SystemExit(json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=2))["status"] != "ok")' \
+        >/dev/null 2>&1; then
         healthy=1
         break
     fi
@@ -138,6 +154,10 @@ if [[ "$healthy" != 1 ]]; then
     docker logs --tail 60 "$CONTAINER" >&2 || true
     fail "Health check failed. New container remains available for diagnosis. Do NOT restart old image against an upgraded database. Backup: $DATA_DIR/$(basename "$BACKUP"); old container: $PREVIOUS"
 fi
+# Confirm the replacement is reachable from Traefik as well as from itself.
+docker exec "$TRAEFIK_CONTAINER" wget -qO- "http://$CONTAINER:8000/api/health" \
+    | grep -q '"status":"ok"' \
+    || fail "Traefik cannot reach the replacement. Inspect the network; previous web container: $PREVIOUS"
 if [[ "$SCANNER_ACTIVE" == 1 ]]; then
     docker exec "$CONTAINER" python -c \
         'import json,urllib.request; print(json.load(urllib.request.urlopen("http://homelab-hub-nmap-test:8791/health", timeout=4))["status"])' \
@@ -147,7 +167,7 @@ if [[ "$SCANNER_ACTIVE" == 1 ]]; then
 else
     printf 'Scanner: not configured (missing %s); network discovery stays disabled\n' "$SCANNER_ENV"
 fi
-printf '\nSUCCESS: %s at http://192.168.1.80:%s/\n' "$SHA" "$PORT"
+printf '\nSUCCESS: %s; access via the configured authenticated HTTPS reverse proxy (no published host port).\n' "$SHA"
 printf 'Backup: %s/%s\n' "$DATA_DIR" "$(basename "$BACKUP")"
 printf 'Previous stopped container: %s\n' "$PREVIOUS"
 printf 'Image: %s\n' "$IMAGE"

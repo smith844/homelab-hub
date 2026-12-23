@@ -62,9 +62,21 @@ def test_scanner_script_isolated_and_minimally_privileged():
 def test_web_script_preserves_safeguards_and_always_joins_scanner_network():
     text = WEB_SCRIPT.read_text(encoding="utf-8")
     assert 'CONTAINER="homelab-hub-redesign"' in text
-    assert 'PORT="8790"' in text
+    assert 'LEGACY_PORT="8790"' in text
+    assert 'TRAEFIK_CONTAINER="traefik-proxy"' in text
     assert 'FOLDERVIEW="/boot/config/plugins/folderview.plus/docker.json"' in text
-    assert '--publish "$PORT:8000"' in text
+    assert "--publish" not in text
+    assert not re.search(r"(?m)^\s*-p\s+", text)
+    assert "8000/tcp=$LEGACY_PORT" in text
+    assert '[[ -z "$bindings" ||' in text
+    assert "HostConfig.PublishAllPorts" in text
+    assert 'docker port "$CONTAINER"' in text
+    assert '[[ -z "$published_ports" ]]' in text
+    assert "http://127.0.0.1:8000/api/health" in text
+    assert "http://127.0.0.1:$PORT" not in text
+    assert text.count('http://$CONTAINER:8000/api/health') == 2
+    assert text.index("Traefik cannot reach the current web container") < text.index("docker stop")
+    assert text.index("Traefik cannot reach the replacement") > text.index("NEW_STARTED=1")
     assert "--volume \"$DATA_DIR:/data\"" in text
     assert "--mount \"type=bind,source=$FOLDERVIEW" in text
     assert '--env-file "$CONFIG_DIR/phase3.env"' in text
@@ -106,6 +118,8 @@ def test_deployment_document_has_the_supervised_sequence():
     assert "one explicitly approved host" in text
     assert "Do not derive" in text
     assert "Never publish port `8791`" in text
+    assert "authenticated HTTPS" in text
+    assert "8790" in text and "legacy" in text.lower()
 
 
 def test_shell_scripts_parse(bash_bin, tmp_path):

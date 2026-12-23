@@ -7,7 +7,8 @@ on host port **8000** must remain untouched.
 ## Topology
 
 ```text
-host 192.168.1.80:8790 ──► homelab-hub-redesign (web test)
+authenticated HTTPS → Traefik (shared bridge) → homelab-hub-redesign:8000
+                                                (no host port)
                                   │ Docker DNS
                                   ▼
                          homelab-hub-nmap-test-net
@@ -126,21 +127,27 @@ by deployment or container startup.
 
 ## 3. Deploy the web test instance
 
-Only after the scanner is healthy:
+Only after the scanner is healthy and the authenticated HTTPS router has been verified in the browser (including an unauthenticated redirect), with Traefik attached to `homelab-hub-nmap-test-net`:
 
 ```sh
 cd /mnt/cache/appdata/homelab-hub-redesign-source
-bash scripts/deploy-betty-test.sh
+git diff --quiet && git diff --cached --quiet && \
+  git fetch origin feature/homelab-redesign && \
+  git merge --ff-only origin/feature/homelab-redesign && \
+  bash scripts/deploy-betty-test.sh
 ```
 
 The updated web deployment preserves the existing SQLite online backup, rollback
-container, FolderView mount, admin token, host port 8790 and environment settings.
+container, FolderView mount, admin token and environment settings.
+It accepts the legacy host port 8790 or an already-private deployment as its starting state, but the replacement publishes no host port.
 It additionally:
 
 - ensures the dedicated bridge exists;
 - attaches the new web container to `homelab-hub-nmap-test-net`;
 - passes `HLH_SCANNER_URL=http://homelab-hub-nmap-test:8791`;
 - passes `scanner-test.env` when present, so token and approved ranges are shared;
+- checks that Traefik shares the bridge and can reach the current web container before replacement;
+- checks that the new web container has no published ports and responds to its internal health endpoint and to Traefik;
 - checks scanner health before replacing the web container;
 - checks scanner health from inside the new web container after startup.
 
@@ -155,7 +162,7 @@ docker exec homelab-hub-redesign python -c \
   'import json,urllib.request; print(json.load(urllib.request.urlopen("http://homelab-hub-nmap-test:8791/health", timeout=4)))'
 ```
 
-Open `http://192.168.1.80:8790/#/network-discovery`.
+Open the configured authenticated HTTPS hostname at `/#/network-discovery`, verify the inventory and scanner in the browser, and confirm `docker port homelab-hub-redesign` is empty and the legacy port 8790 is inaccessible on the LAN.
 
 ## 4. First scan sequence
 
@@ -180,7 +187,7 @@ interpret missing devices as deletions.
 
 - Web: the deployment script already retains the previous stopped web container.
   Follow the existing rollback rules; do not restart an old image against an
-  incompatible database. This phase adds no schema migration.
+  incompatible database. The prior container may publish legacy port 8790; any approved rollback must account for that direct access path. This change adds no schema migration.
 - Scanner: stop/remove only the test scanner when approved:
   ```sh
   docker stop homelab-hub-nmap-test
