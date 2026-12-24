@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 const title = 'Betty — Docker applications, storage paths and recovery reference';
-async function setup(page, {theme='dark',failSave=false}={}) {
+async function setup(page, {theme='dark',failSave=false,writeAuth=false}={}) {
   const docs = [{id:1,title,content:'# Service notes\n\nUseful notes for Betty.\n\n## Configuration\n\n- DNS\n- Storage\n\n| Setting | Value |\n| --- | --- |\n| Host | Betty |\n\n```sh\nprintf "<configuration>"\n```'}, {id:2,title:'Blackbox — Proxmox backup and restore',content:'## Recovery\n\nSecond document.'}];
   const writes=[];
   await page.addInitScript(theme => localStorage.setItem('hlh.theme',JSON.stringify(theme)),theme);
@@ -9,6 +9,9 @@ async function setup(page, {theme='dark',failSave=false}={}) {
   await page.route('**/api/docs**',async route=>{
     const request=route.request(), match=new URL(request.url()).pathname.match(/\/docs\/(\d+)$/);
     const doc=match ? docs.find(d=>d.id===Number(match[1])) : null;
+    if(writeAuth && request.method()!=='GET' && request.headers()['x-admin-token']!=='test-document-token') {
+      return route.fulfill({status:401,json:{error:'A valid administrative token is required'}});
+    }
     if(request.method()==='POST') {const doc={id:3,title:'Untitled',content:''};docs.push(doc);return route.fulfill({status:201,json:{data:doc}});}
     if(request.method()==='PUT') {
       writes.push({id:doc.id,...request.postDataJSON()});
@@ -16,7 +19,7 @@ async function setup(page, {theme='dark',failSave=false}={}) {
       Object.assign(doc,request.postDataJSON()); return route.fulfill({json:{data:doc}});
     }
     if(request.method()==='DELETE') {docs.splice(docs.indexOf(doc),1);return route.fulfill({json:{message:'Deleted'}});}
-    return route.fulfill({json:{data:doc||docs}});
+    return route.fulfill({json:doc?{data:doc}:{data:docs,write_auth_required:writeAuth}});
   });
   await page.goto('/#/docs/1');
   await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
@@ -109,4 +112,28 @@ test('rendered notes sanitise active HTML and unsafe link targets',async({page})
   await page.getByRole('button',{name:'Done editing',exact:true}).click();
   await expect(page.locator('.document-body script, .document-body [onerror], .document-body a[href^="javascript:"]')).toHaveCount(0);
   expect(await page.evaluate(()=>window.noteScriptRan)).toBeUndefined();
+});
+
+test('filesystem mode uses the shared admin token for edits, creation and deletion',async({page})=>{
+  const {docs,writes}=await setup(page,{writeAuth:true});
+  const token=page.getByLabel('Admin token for edits');
+  await expect(token).toBeVisible();
+  await page.getByRole('button',{name:'Edit document',exact:true}).click();
+  await page.getByRole('textbox',{name:'Document Markdown'}).fill('Authenticated Markdown edit');
+  await expect(page.getByRole('status')).toHaveText('Save failed');
+  expect(writes).toHaveLength(0);
+  await token.fill('test-document-token');
+  await page.getByRole('button',{name:'Retry save',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  expect(writes).toHaveLength(1);
+  expect(docs[0].content).toBe('Authenticated Markdown edit');
+  await page.getByRole('button',{name:'Done editing',exact:true}).click();
+  await page.getByRole('button',{name:'+ New',exact:true}).click();
+  await expect(page.getByRole('textbox',{name:'Document title'})).toHaveValue('Untitled');
+  await page.getByRole('button',{name:'Done editing',exact:true}).click();
+  await page.getByRole('button',{name:'Document actions',exact:true}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Delete document…',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Your homelab knowledge, in one place'})).toBeVisible();
+  expect(docs).toHaveLength(2);
 });
