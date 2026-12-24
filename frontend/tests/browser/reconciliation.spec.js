@@ -1,8 +1,8 @@
 import {test, expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 
-for (const theme of ['light', 'dark']) {
-  test(`${theme}: reconciliation stays read-only until a reviewed manual match is applied`, async ({page}) => {
+for (const theme of ['light', 'dark']) for (const proxy of [false, true]) {
+  test(`${theme}: reconciliation stays read-only until a reviewed manual match is applied (${proxy ? 'proxy' : 'token'})`, async ({page}) => {
     let applied = false, writes = 0, action;
     const snapshot = {schema_version: 1, host_key: 'betty', status: 'success', complete: true,
       coverage: 'all_containers', completed_at: new Date().toISOString(), containers: [{container_name: 'open-webui'}]};
@@ -21,6 +21,7 @@ for (const theme of ['light', 'dark']) {
     });
     await page.addInitScript(theme => localStorage.setItem('hlh.theme', JSON.stringify(theme)), theme);
     await page.route('https://cdn.jsdelivr.net/**', route => route.fulfill({contentType: 'text/css', body: readFileSync('node_modules/@picocss/pico/css/pico.min.css')}));
+    await page.route('**/api/auth-mode', route => route.fulfill({json: {mode: proxy ? 'proxy' : 'token'}}));
     await page.route('**/api/reconciliation**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (route.request().method() === 'GET') return route.fulfill({json: {hosts: [{key: 'betty', name: 'Betty'}]}});
@@ -35,7 +36,7 @@ for (const theme of ['light', 'dark']) {
       }
       if (path.endsWith('/apply')) {
         writes++;
-        expect(route.request().headers()['x-admin-token']).toBe('browser-fixture-only');
+        expect(route.request().headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
         expect(body.token).toBe('synthetic-preview');
         applied = true;
         return route.fulfill({json: {app_id: 2, message: 'applied'}});
@@ -56,11 +57,16 @@ for (const theme of ['light', 'dark']) {
     const preview = page.getByRole('article', {name: 'Reconciliation preview'});
     await expect(preview.getByRole('cell', {name: 'friendly ui', exact: true})).toBeVisible();
     await expect(preview.getByRole('cell', {name: 'open-webui', exact: true})).toBeVisible();
-    await expect(preview.getByRole('button', {name: 'Apply reviewed change'})).toBeDisabled();
-    await preview.screenshot({path: `/tmp/hlh-reconciliation-preview-${theme}.png`});
-    await page.getByLabel('Reconciliation admin token').fill('browser-fixture-only');
-    await page.getByRole('button', {name: 'Save session token'}).click();
-    await expect(page.getByText('Admin token saved for this browser session')).toBeVisible();
+    if (proxy) {
+      await expect(preview.getByRole('button', {name: 'Apply reviewed change'})).toBeEnabled();
+      await expect(page.getByLabel('Reconciliation admin token')).toHaveCount(0);
+    } else {
+      await expect(preview.getByRole('button', {name: 'Apply reviewed change'})).toBeDisabled();
+      await page.getByLabel('Reconciliation admin token').fill('browser-fixture-only');
+      await page.getByRole('button', {name: 'Save session token'}).click();
+      await expect(page.getByText('Admin token saved for this browser session')).toBeVisible();
+    }
+    await preview.screenshot({path: `/tmp/hlh-reconciliation-preview-${theme}-${proxy ? 'proxy' : 'token'}.png`});
     page.on('dialog', dialog => dialog.accept());
     await preview.getByRole('button', {name: 'Apply reviewed change'}).click();
     await expect(page.getByRole('cell', {name: /^Matched /})).toBeVisible();

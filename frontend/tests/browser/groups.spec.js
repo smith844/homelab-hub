@@ -7,13 +7,15 @@ const graph = {nodes: [
   {data: {id: 'apps-1', type: 'apps', entity_id: 1, rawName: 'Plex', label: 'Plex'}},
 ], edges: [{data: {id: 'e1', source: 'hardware-1', target: 'apps-1', relation: 'placement'}}]};
 
-async function setup(page, theme) {
+async function setup(page, theme, proxy = false) {
   await page.addInitScript(theme => { localStorage.setItem('hlh.theme', JSON.stringify(theme)); sessionStorage.setItem('hlh.adminToken', 'browser-test'); }, theme);
   await page.route('https://cdn.jsdelivr.net/**', route => route.fulfill({contentType: 'text/css', body: readFileSync('node_modules/@picocss/pico/css/pico.min.css')}));
   await page.route('https://icons.example/**', route => route.fulfill({contentType: 'image/png', body: png, headers: {'Access-Control-Allow-Origin': '*'}}));
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     let json = {data: []};
+    if (path === '/api/auth-mode') json = {mode: proxy ? 'proxy' : 'token'};
+    if (proxy && route.request().method() !== 'GET') expect(route.request().headers()['x-admin-token']).toBeUndefined();
     if (path.endsWith('/management')) json = {hosts: [{key: 'betty', label: 'Betty'}], groups: [group], apps: [], unmatched: []};
     if (path.endsWith('/graph')) json = graph;
     if (path.endsWith('/effective')) json = {groups: [group], memberships: [{group_id: 7, host_key: 'betty', app_id: 1}], unmatched: [], ungrouped_apps: []};
@@ -261,3 +263,15 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+test('proxy session enables container group editing without an admin token', async ({page}) => {
+  await setup(page, 'dark', true);
+  await page.goto('/#/groups');
+  await expect(page.getByRole('button', {name: 'Create group', exact: true})).toBeEnabled();
+  await expect(page.getByRole('button', {name: 'Save token', exact: true})).toHaveCount(0);
+  await page.getByRole('button', {name: 'Edit', exact: true}).click();
+  const request = page.waitForRequest(req => req.method() === 'PUT' && new URL(req.url()).pathname === '/api/container-groups/7');
+  await page.getByRole('button', {name: 'Save', exact: true}).click();
+  expect((await request).headers()['x-admin-token']).toBeUndefined();
+  await expect(page.getByText('Group updated', {exact: true})).toBeVisible();
+});

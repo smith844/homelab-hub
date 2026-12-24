@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 
-test('bulk reconciliation, summary filters and persistent exclusions stay reviewed', async ({page}) => {
+for (const proxy of [false, true]) test(`bulk reconciliation, summary filters and persistent exclusions stay reviewed (${proxy ? 'proxy' : 'token'})`, async ({page}) => {
   let loaded = false, applied = false, excluded = false, writes = 0;
   let bulkPlanReviewed = null, exclusionPosted = null;
   const containers = () => [
@@ -38,6 +38,7 @@ test('bulk reconciliation, summary filters and persistent exclusions stay review
   });
 
   await page.route('https://cdn.jsdelivr.net/**', route => route.fulfill({contentType: 'text/css', body: readFileSync('node_modules/@picocss/pico/css/pico.min.css')}));
+  await page.route('**/api/auth-mode', route => route.fulfill({json: {mode: proxy ? 'proxy' : 'token'}}));
   await page.route('**/api/reconciliation**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -72,14 +73,14 @@ test('bulk reconciliation, summary filters and persistent exclusions stay review
     }
     if (path.endsWith('/apply-bulk')) {
       writes++;
-      expect(request.headers()['x-admin-token']).toBe('browser-fixture-only');
+      expect(request.headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
       expect(body.token).toBe('bulk-token');
       applied = true;
       return route.fulfill({json: {updated: 2, message: 'applied atomically'}});
     }
     if (path.endsWith('/exclusions') && request.method() === 'POST') {
       writes++;
-      expect(request.headers()['x-admin-token']).toBe('browser-fixture-only');
+      expect(request.headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
       exclusionPosted = body;
       excluded = true;
       return route.fulfill({status: 201, json: {exclusion: {id: 9, container_key: 'old-backup',
@@ -87,7 +88,7 @@ test('bulk reconciliation, summary filters and persistent exclusions stay review
     }
     if (path.includes('/exclusions/') && request.method() === 'DELETE') {
       writes++;
-      expect(request.headers()['x-admin-token']).toBe('browser-fixture-only');
+      expect(request.headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
       excluded = false;
       return route.fulfill({json: {message: 'Exclusion removed'}});
     }
@@ -123,9 +124,14 @@ test('bulk reconciliation, summary filters and persistent exclusions stay review
   expect(await bulkPreview.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await bulkPreview.screenshot({path: `${process.env.TEMP || '/tmp'}/hlh-reconciliation-bulk-narrow.png`});
   await page.setViewportSize({width: 1280, height: 900});
-  await expect(bulkPreview.getByRole('button', {name: 'Apply bulk update'})).toBeDisabled();
-  await page.getByLabel('Reconciliation admin token').fill('browser-fixture-only');
-  await page.getByRole('button', {name: 'Save session token'}).click();
+  if (proxy) {
+    await expect(bulkPreview.getByRole('button', {name: 'Apply bulk update'})).toBeEnabled();
+    await expect(page.getByLabel('Reconciliation admin token')).toHaveCount(0);
+  } else {
+    await expect(bulkPreview.getByRole('button', {name: 'Apply bulk update'})).toBeDisabled();
+    await page.getByLabel('Reconciliation admin token').fill('browser-fixture-only');
+    await page.getByRole('button', {name: 'Save session token'}).click();
+  }
   page.on('dialog', dialog => dialog.accept());
   await bulkPreview.getByRole('button', {name: 'Apply bulk update'}).click();
   expect(applied).toBe(true);
