@@ -1,6 +1,6 @@
 # HomeLab-Hub — development handover
 
-Updated 2 November 2026 for OpenCode / DeepSeek Flash, Codex and other maintainers.
+Current deployment checkpoint: 24 December 2026. Historical material below was prepared from 2 November 2026 for OpenCode / DeepSeek Flash, Codex and other maintainers.
 
 - Repository: `smith844/homelab-hub`, originally forked from `RaidOwl/homelab-hub`.
 - Integration branch: `feature/homelab-redesign`.
@@ -11,10 +11,43 @@ Updated 2 November 2026 for OpenCode / DeepSeek Flash, Codex and other maintaine
 - Read [AGENTS.md](../AGENTS.md) first. Current code, Git history and the owner's
   latest instructions take precedence over historical phase reports.
 
-No application functionality or deployment is part of this handover. It contains
-configuration **locations and variable names**, not credential values.
+This handover contains configuration **locations and variable names**, not
+credential values. The historical report below was originally documentation-only.
 
-## Current application and architecture
+## Current deployment checkpoint (24 December 2026)
+
+Owner-approved consolidation and authentication cutover completed successfully.
+The live web image is based on revision `6167d7f1e99c`; the scanner remains on
+`e6d69555a455`. The browser checks were confirmed by the owner. Both containers
+are running on the private consolidated network with no published host ports.
+The latest stopped web rollback remains available.
+
+- One appdata root: `/mnt/cache/appdata/homelab-hub`. Source, scanner code,
+  integration settings, SQLite inventory, Markdown documents, backups and
+  retired installation archives live below it.
+- All 15 original documents were exported and verified. The live Markdown
+  directory and index are now authoritative. SQLite document rows are historical.
+- Authelia MFA/forward-auth protects the HTTPS route. Proxy mode authorizes every
+  API and UI request except minimal health; the proxy secret and allowed user
+  are verified server-side and unsafe methods require the same HTTPS Origin.
+  No browser admin token entry. Scanner service credentials remain independent.
+- The obsolete directories, legacy container records, test network and old
+  Unraid Hub template were archived or removed after verified backups; Traefik
+  persistent network reference was updated. The normal update path is the
+  consolidated deployment scripts, not the original test deployment.
+- Tests: 215 backend, 78 frontend unit tests and production build passed before
+  the final deployment-script tests; five deployment checks passed. The two
+  existing graphical screenshot mismatches reproduced exactly on the previous
+  baseline; authentication browser checks passed. Seven development dependency
+  advisories remain; handle a toolchain upgrade separately.
+- Next task: review the owner-maintained Markdown documents using current
+  infrastructure evidence. Do not assume historical inventory records are correct.
+
+See [consolidated deployment](betty-consolidated-deployment.md) and
+[proxy authentication](BETTY-PROXY-AUTH.md). All previous deployment paths and
+token descriptions below are **historical**, not current production instructions.
+
+## Historical application and architecture
 
 ### Documents reading-first refresh (3 November 2026)
 

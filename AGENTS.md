@@ -14,7 +14,29 @@ plugins, published environment, fixed workspace path or particular model is requ
   inventory apps. Most runtime/image IDs are not yet recorded. These are historical
   observations, not hard-coded targets or permission to add/delete resources.
 
-## Current focus and next-session handover (3 November 2026)
+## Current production deployment (24 December 2026)
+- The consolidated Betty installation is live and owner-verified. Use the
+  [consolidated deployment](docs/betty-consolidated-deployment.md) and
+  [proxy authentication](docs/BETTY-PROXY-AUTH.md) guides, not old test instructions.
+- One top-level appdata directory: `/mnt/cache/appdata/homelab-hub`, with
+  `source`, `config`, `data`, `documents`, `backups` and `archive`.
+  Live containers: `homelab-hub` and `homelab-hub-scanner`; private bridge:
+  `homelab-hub-net`. No published host ports. The owner verified document saving,
+  scanner/UniFi and admin UI without entering a browser token.
+- Production uses Authelia trusted-header SSO; every backend route except minimal
+  health requires the internal proxy credential and allowed identity, and writes
+  require the configured HTTPS Origin. Preserve fail-closed proxy mode and scanner
+  transport authentication. Do not reintroduce browser token prompts in proxy mode.
+- The 15 Markdown notes and index are the live documentation source; old SQLite
+  document rows are retained only as historical rollback material. Keep filesystem
+  storage mounted, independent of inventory import. Owner's next task is checking
+  these documents for accuracy. Do not commit live notes, credentials or backups.
+- Legacy directories, containers, templates and test network were archived/retired
+  after owner approval. Latest working web rollback is stopped and retained.
+  The current deployment scripts are canonical; do not use historical test scripts
+  or resurrect old paths. Obtain explicit approval for production deployment.
+
+## Historical focus and handover (3 November 2026)
 - **Core purpose:** HomeLab-Hub is a readable, attractive, user-maintained visual
   reference for the owner's homelab: what devices/services exist, where they run,
   how they relate, and useful configuration details. Prioritise **Maps, Inventory,
@@ -98,8 +120,9 @@ plugins, published environment, fixed workspace path or particular model is requ
 - Preserve `hlh-discovery:v1` notes metadata when editing/extending importers. Comparison
   is read-only by default; reviewed apply needs admin authentication. Never auto-delete
   inventory or interpret failed/partial/missing scans as proof of absence.
-- Existing legacy CRUD/import APIs are not fully authenticated. Preserve token gates on
-  new writes; do not assume a trusted LAN makes arbitrary destructive imports safe.
+- Legacy token-mode CRUD/import APIs are not fully authenticated. Preserve existing
+  token gates for legacy/local clients and the global fail-closed production proxy
+  guard. Do not assume a trusted LAN makes arbitrary destructive imports safe.
 - Reuse the separate Nmap scanner (`dpinna13/homelab-hub`, `feature/network-scanner`,
   observed `9feebd5`). It provides network observations, **not Docker identities**.
   Keep collection separate from reconciliation; no privileged Docker socket in the web app.
@@ -114,22 +137,25 @@ plugins, published environment, fixed workspace path or particular model is requ
 - Use fresh local test databases. Do not connect to Betty or request production tokens for
   ordinary tests. Use one Gunicorn worker unless concurrency/signing/storage are redesigned.
 
-## Betty test deployment: reference only, approval required
-- Test access: configured authenticated Traefik HTTPS hostname; container: `homelab-hub-redesign`. Legacy host port 8790 is accepted only as a migration starting point; new deployments publish no host port.
-- Source: `/mnt/cache/appdata/homelab-hub-redesign-source`.
-- Data: `/mnt/cache/appdata/homelab-hub-redesign-data`.
-- Private env: `/mnt/cache/appdata/homelab-hub-redesign-config/phase3.env` (never commit values).
+## Betty production deployment: explicit approval required
+- Source: `/mnt/cache/appdata/homelab-hub/source`, branch `feature/homelab-redesign`.
+- Inventory: `/mnt/cache/appdata/homelab-hub/data/homelab-hub.db`; Markdown:
+  `/mnt/cache/appdata/homelab-hub/documents`.
+- Private env files: `config/phase3.env`, `config/scanner-test.env`,
+  `config/proxy-auth.env` (mode 600; never expose values).
 - FolderView input: `/boot/config/plugins/folderview.plus/docker.json`, read-only.
-- Script: `scripts/deploy-betty-test.sh`; execute on Betty only after explicit approval.
-  The separate idempotent `scripts/deploy-betty-test-scanner.sh` builds/starts only
-  `homelab-hub-nmap-test` on the private `homelab-hub-nmap-test-net` bridge and
-  publishes no host port. Shared token/ranges live in the private
-  `scanner-test.env` (mode 600), never in Git or command output.
-  It builds, takes/verifies an online SQLite backup, retains the stopped previous container,
-  starts the test image on the private bridge with no host port, and health-checks it internally and from Traefik. Verify the authenticated HTTPS route before deploying. No automatic database restoration.
-- Retained rollback containers share the data volume; they are not frozen database backups.
-  Do not delete them to eliminate reconciliation discrepancies.
-- Images predating migration 010 cannot start normally against revision 010. Cross-migration
-  rollback requires **both the matching pre-migration database backup and previous image**.
-  Restoring data requires approval; do not falsify Alembic's version marker.
-- The upstream compose template uses host port 8000. Do not use it as a Betty test shortcut.
+- Scripts: `scripts/deploy-betty.sh --deploy` and, only for scanner changes,
+  `scripts/deploy-betty-scanner.sh --deploy`. Obtain explicit deployment approval.
+- Traefik must share the private bridge and use the configured authenticated HTTPS
+  route. No direct host port, no Docker socket in the app or scanner. The browser
+  Authelia session is not a scanner transport credential.
+- The web script quiesces the app, backs up SQLite and the Markdown directory,
+  preserves the stopped previous container, and verifies health, proxy config,
+  unauthenticated direct-request rejection and document storage.
+- Retained rollback containers share live data volumes; they are not frozen
+  database backups. Do not delete them to eliminate reconciliation discrepancies.
+- Images predating migration 010 cannot start normally against revision 010.
+  Cross-migration rollback requires the matching pre-migration database backup
+  and previous image. Reverting auth mode also requires the corresponding
+  Traefik configuration. Restoring data requires approval; do not falsify Alembic.
+- The upstream compose template uses host port 8000. Do not use it as a Betty shortcut.
