@@ -2,6 +2,7 @@
   import { params } from 'svelte-spa-router';
   import { onMount, onDestroy } from 'svelte';
   import { get, post, del } from '../lib/api.js';
+  import { adminHeaders, getAdminToken, setAdminToken } from '../lib/admin.js';
   import { addToast } from '../lib/stores.js';
   import { readPreference, savePreference } from '../lib/preferences.js';
   import { documentSaves as saves, subscribeDocumentSaves } from '../lib/documentSession.js';
@@ -9,6 +10,7 @@
   import DocumentBody from '../components/docs/DocumentBody.svelte';
 
   let docs = [], activeDoc = null, loading = true, loadingDoc = false;
+  let writeAuth = false, adminToken = getAdminToken();
   let search = '', editing = false, actionsOpen = false, loadError = '';
   let revision = 0, requestId = 0, destroyed = false, listEl, newDocumentId = null;
   const storedWidth = readPreference('hlh.docsListWidth', 340);
@@ -21,7 +23,11 @@
   $: unsavedIds = (revision, saves.unsaved());
 
   async function loadDocs() {
-    try { docs = (await get('/docs')).data.map(doc => ({ ...doc, ...saves.draft(doc.id) })); }
+    try {
+      const response = await get('/docs');
+      writeAuth = Boolean(response.write_auth_required);
+      docs = response.data.map(doc => ({ ...doc, ...saves.draft(doc.id) }));
+    }
     catch (e) { addToast(e.message, 'error'); }
     loading = false;
   }
@@ -44,7 +50,7 @@
 
   async function createDoc() {
     try {
-      const doc = (await post('/docs', { title: 'Untitled' })).data;
+      const doc = (await post('/docs', { title: 'Untitled' }, { headers: adminHeaders() })).data;
       docs = [...docs, doc];
       search = '';
       newDocumentId = doc.id;
@@ -56,7 +62,7 @@
     if (!id || !confirm(`Delete “${activeDoc.title}”? This cannot be undone.`)) return;
     if (!(await saves.flush(id))) { addToast('Save failed. Retry before deleting this document.', 'error'); return; }
     try {
-      await del(`/docs/${id}`);
+      await del(`/docs/${id}`, undefined, { headers: adminHeaders() });
       saves.forget(id); docs = docs.filter(d => d.id !== id); revision++;
       if (activeDoc?.id === id) window.location.hash = '/docs';
       addToast('Document deleted', 'success');
@@ -98,6 +104,9 @@
 <div class="docs-page" style="--document-list-width: {listWidth}px">
   <aside class="doc-list" bind:this={listEl} aria-label="Documents">
     <div class="doc-list-header"><div><h1>Documents</h1><small>Your homelab reference notes</small></div><button class="outline small" on:click={createDoc}>+ New</button></div>
+    {#if writeAuth}
+      <label class="search-label">Admin token for edits<input type="password" bind:value={adminToken} autocomplete="off" on:input={() => setAdminToken(adminToken)} placeholder="Enter token to edit" /></label>
+    {/if}
     <label class="search-label">Find a document<input type="search" bind:value={search} placeholder="Search titles…" /></label>
     {#if loading}<p aria-busy="true">Loading documents…</p>{:else}
       <small class="document-count">{filteredDocs.length} of {docs.length} documents</small>

@@ -1,6 +1,7 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from ..models import *
 from ..models.base import db
+from ..services.document_files import FileDocumentStore
 from ..services.group_backup import (
     export_group_data,
     has_group_backup_data,
@@ -60,7 +61,9 @@ def export_database():
             'storage': [s.to_dict() for s in Storage.query.all()],
             'networks': [n.to_dict() for n in Network.query.all()],
             'misc': [m.to_dict() for m in Misc.query.all()],
-            'documents': [d.to_dict() for d in Document.query.all()]
+            'documents': (FileDocumentStore(current_app.config['DOCUMENTS_DIR']).list()
+                          if current_app.config.get('DOCUMENTS_DIR')
+                          else [d.to_dict() for d in Document.query.all()])
         }
         # Container grouping data uses natural keys, never database ids.
         data.update(export_group_data(db.session))
@@ -83,7 +86,9 @@ def import_database():
         db.session.query(Storage).delete()
         db.session.query(Network).delete()
         db.session.query(Misc).delete()
-        db.session.query(Document).delete()
+        # In filesystem mode documents have their own independent recovery path.
+        if not current_app.config.get('DOCUMENTS_DIR'):
+            db.session.query(Document).delete()
 
         # Helper function to remove auto-generated fields
         def clean_item(item):
@@ -155,7 +160,7 @@ def import_database():
                 db.session.add(misc)
 
         # Import documents
-        if 'documents' in import_data:
+        if 'documents' in import_data and not current_app.config.get('DOCUMENTS_DIR'):
             for item in import_data['documents']:
                 document = Document(**clean_item(item))
                 db.session.add(document)
@@ -165,6 +170,8 @@ def import_database():
             import_group_data(db.session, import_data)
 
         db.session.commit()
+        if current_app.config.get('DOCUMENTS_DIR'):
+            return jsonify(message='Inventory imported successfully; Markdown documents were preserved.', documents_preserved=True)
         return jsonify({'message': 'Database imported successfully'})
     except Exception as e:
         db.session.rollback()
