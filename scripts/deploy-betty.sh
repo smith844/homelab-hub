@@ -18,6 +18,7 @@ TRAEFIK_CONTAINER="traefik-proxy"
 NETWORK="homelab-hub-net"
 SCANNER_CONTAINER="homelab-hub-scanner"
 SCANNER_ENV="$CONFIG_DIR/scanner-test.env"
+PROXY_ENV="$CONFIG_DIR/proxy-auth.env"
 SCANNER_URL="http://$SCANNER_CONTAINER:8791"
 SCANNER_ACTIVE=0
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
@@ -42,9 +43,12 @@ command -v git >/dev/null && command -v docker >/dev/null || fail "git and docke
 command -v sqlite3 >/dev/null || fail "sqlite3 is required for a quiesced backup"
 [[ -r "$SCANNER_ENV" ]] || fail "Missing private scanner environment file"
 [[ -r "$FOLDERVIEW" ]] || fail "FolderView file unavailable: $FOLDERVIEW"
-[[ -r "$CONFIG_DIR/phase3.env" ]] || fail "Missing private admin token environment file: $CONFIG_DIR/phase3.env"
-grep -q '^HLH_ADMIN_TOKEN=' "$CONFIG_DIR/phase3.env" || fail "Admin token missing from env file"
+[[ -r "$CONFIG_DIR/phase3.env" ]] || fail "Missing private integration environment file: $CONFIG_DIR/phase3.env"
 [[ "$(stat -c %a "$CONFIG_DIR/phase3.env")" == 600 ]] || fail "Use chmod 600 on the private env file"
+# Consolidated Betty deployments require proxy authentication, never fall back
+# to browser tokens or an unauthenticated backend if this file is missing.
+[[ -r "$PROXY_ENV" && "$(stat -c %a "$PROXY_ENV")" == 600 ]] || fail "Missing private proxy auth environment file (mode 600): $PROXY_ENV"
+grep -qx 'HLH_AUTH_MODE=proxy' "$PROXY_ENV" || fail "Proxy authentication mode is required"
 
 # The consolidated deployment requires the restricted scanner configuration.
 if [[ -f "$SCANNER_ENV" ]]; then
@@ -76,6 +80,10 @@ SHA="$(git rev-parse --short=12 HEAD)"
 IMAGE="homelab-hub:rev-$SHA"
 printf 'Building %s...\n' "$IMAGE"
 docker build -t "$IMAGE" .
+# Validate the replacement authentication settings before stopping production.
+docker run --rm --network none --env-file "$PROXY_ENV" --entrypoint python "$IMAGE" -c \
+    'from flask import Flask; from app.config import Config; from app.services.admin_auth import install_proxy_auth; a=Flask(__name__); a.config.from_object(Config); assert a.config["AUTH_MODE"]=="proxy"; install_proxy_auth(a)' \
+    || fail "Proxy authentication configuration invalid; existing container is unchanged"
 
 # Validate the established consolidated installation before stopping it.
 [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" == true ]] || fail "Expected running web container '$CONTAINER' not found"
@@ -132,6 +140,7 @@ run_args=(
 if [[ "$SCANNER_ACTIVE" == 1 ]]; then
     run_args+=(--env-file "$SCANNER_ENV")
 fi
+run_args+=(--env-file "$PROXY_ENV" --env HLH_ADMIN_TOKEN= --env ADMIN_TOKEN=)
 run_args+=("$IMAGE")
 if ! docker "${run_args[@]}"; then
     fail "New container failed to start. Old stopped container: $PREVIOUS. Database may already have migrated; restore matching backup before rollback."
@@ -168,9 +177,29 @@ if [[ "$SCANNER_ACTIVE" == 1 ]]; then
 else
     printf 'Scanner: not configured (missing %s); network discovery stays disabled\n' "$SCANNER_ENV"
 fi
-docker exec "$CONTAINER" python -c \
-    'import json,urllib.request; d=json.load(urllib.request.urlopen("http://127.0.0.1:8000/api/docs", timeout=4)); assert d["storage"]=="markdown"; print("Markdown document count:",d["count"])' \
-    || fail "Document storage check failed; investigate before confirming deployment"
+# Verify direct requests (including a forged identity) cannot bypass the proxy.
+# These probes are read-only; the private credential is read inside the container,
+# not passed as a shell argument or printed.
+docker exec -i "$CONTAINER" python - <<'PY' || fail "Proxy authentication or document storage check failed; investigate before confirming deployment"
+import json, os, urllib.request, urllib.error
+base = "http://127.0.0.1:8000"
+user = os.environ["HLH_PROXY_USER"]
+for headers in ({}, {"Remote-User": user}):
+    try:
+        urllib.request.urlopen(urllib.request.Request(base + "/api/docs", headers=headers), timeout=4)
+    except urllib.error.HTTPError as error:
+        assert error.code == 401
+    else:
+        raise SystemExit("Direct access unexpectedly succeeded")
+headers = {"Remote-User": user, "X-HLH-Proxy-Secret": os.environ["HLH_PROXY_SECRET"]}
+def get(path):
+    return json.load(urllib.request.urlopen(urllib.request.Request(base + path, headers=headers), timeout=4))
+assert get("/api/auth-mode")["mode"] == "proxy"
+d = get("/api/docs")
+assert d["storage"]=="markdown"
+print("Direct authentication bypass rejected")
+print("Markdown document count:", d["count"])
+PY
 docker tag "$IMAGE" homelab-hub:local
 printf '\nSUCCESS: %s; access via the configured authenticated HTTPS reverse proxy (no published host port).\n' "$SHA"
 printf 'Backup: %s\n' "$BACKUP"

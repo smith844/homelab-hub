@@ -49,3 +49,13 @@ def test_scanner_retains_minimum_privilege_and_previous_container():
     assert 'docker rename "$CONTAINER" "$PREVIOUS"' in text
     assert 'docker update --restart=no "$PREVIOUS"' in text
     assert 'docker rm' not in text
+
+def test_consolidated_web_requires_proxy_auth_and_rejects_direct_access():
+    text = WEB.read_text()
+    assert 'PROXY_ENV="$CONFIG_DIR/proxy-auth.env"' in text
+    assert 'HLH_AUTH_MODE=proxy' in text
+    assert 'install_proxy_auth(a)' in text
+    assert text.index('install_proxy_auth(a)') < text.index('docker stop "$CONTAINER"')
+    assert '--env-file "$PROXY_ENV" --env HLH_ADMIN_TOKEN= --env ADMIN_TOKEN=' in text
+    assert 'assert error.code == 401' in text
+    assert 'Direct authentication bypass rejected' in text
