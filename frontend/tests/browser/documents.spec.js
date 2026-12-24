@@ -151,3 +151,61 @@ test('proxy session saves Markdown without a browser admin token',async({page})=
   await expect(page.locator('.document-body')).toHaveText('Proxy authorised edit');
   expect(docs[0].content).toBe('Proxy authorised edit');
 });
+
+for(const mode of ['Split','Edit']) test(`Markdown ${mode}: caret and inserted text survive autosave`,async({page})=>{
+  const {docs,writes}=await setup(page);
+  const original=docs[0].content;
+  const offset=original.indexOf('Useful');
+  await page.getByRole('button',{name:'Edit document',exact:true}).click();
+  await page.getByRole('button',{name:mode,exact:true}).click();
+  const editor=page.getByRole('textbox',{name:'Document Markdown'});
+  await editor.focus();
+  await editor.evaluate((el,offset)=>el.setSelectionRange(offset,offset),offset);
+
+  await page.keyboard.type('New ',{delay:25});
+  const typed=original.slice(0,offset)+'New '+original.slice(offset);
+  await expect(editor).toHaveValue(typed);
+  const selection=()=>editor.evaluate(el=>[el.selectionStart,el.selectionEnd]);
+  await expect.poll(selection).toEqual([offset+4,offset+4]);
+  await expect.poll(()=>writes.at(-1)?.content).toBe(typed);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect(editor).toBeFocused();
+  await expect.poll(selection).toEqual([offset+4,offset+4]);
+
+  // Insert a multiline text chunk at the current caret (paste-like input).
+  const insertion='Inserted line\n';
+  await page.keyboard.insertText(insertion);
+  const expected=typed.slice(0,offset+4)+insertion+typed.slice(offset+4);
+  await expect(editor).toHaveValue(expected);
+  await expect.poll(selection).toEqual([offset+4+insertion.length,offset+4+insertion.length]);
+  await expect.poll(()=>writes.at(-1)?.content).toBe(expected);
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await expect.poll(selection).toEqual([offset+4+insertion.length,offset+4+insertion.length]);
+
+  await page.getByRole('button',{name:'Done editing',exact:true}).click();
+  expect(docs[0].content).toBe(expected);
+});
+
+test('Rich Text: typing in the middle preserves the caret through autosave',async({page})=>{
+  const {docs}=await setup(page);
+  await page.getByRole('button',{name:'Edit document',exact:true}).click();
+  await page.getByRole('textbox',{name:'Document Markdown'}).fill('# Heading\n\nFirst paragraph.\n\nLast paragraph.');
+  await page.getByRole('button',{name:'Rich Text',exact:true}).click();
+  const rich=page.locator('.richtext-editor');
+  await rich.locator('p').first().evaluate(el=>{
+    el.closest('[contenteditable]').focus();
+    const range=document.createRange();
+    range.setStart(el.firstChild,6);
+    range.collapse(true);
+    const selection=window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await page.keyboard.type('New ',{delay:25});
+  await expect(rich.locator('p').first()).toHaveText('First New paragraph.');
+  await expect(page.getByRole('status')).toHaveText('Saved');
+  await page.keyboard.type('Second ',{delay:25});
+  await expect(rich.locator('p').first()).toHaveText('First New Second paragraph.');
+  await page.getByRole('button',{name:'Done editing',exact:true}).click();
+  expect(docs[0].content).toBe('# Heading\n\nFirst New Second paragraph.\n\nLast paragraph.');
+});
