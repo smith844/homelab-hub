@@ -13,19 +13,29 @@
   let localContent = content;
   let lastRichHtml = '';
 
-  // Only update when content changes from outside (document switch)
-  $: if (content !== localContent) {
-    localContent = content;
+  // Depend only on the incoming prop, not local edits. Otherwise Svelte can
+  // replay the previous prop while a parent update is still queued.
+  function syncExternalContent(nextContent) {
+    if (nextContent === localContent) return;
+    localContent = nextContent;
     if (richTextEl && editorType === "richtext" && document.activeElement !== richTextEl) {
-      richTextEl.innerHTML = renderMarkdown(localContent);
-      lastRichHtml = richTextEl.innerHTML;
+      initializeRichText(richTextEl);
     }
   }
+  $: syncExternalContent(content);
 
-  // Initialize richtext editor when it becomes available
-  $: if (richTextEl && editorType === "richtext" && !richTextEl.innerHTML) {
-    richTextEl.innerHTML = renderMarkdown(localContent);
-    lastRichHtml = richTextEl.innerHTML;
+  // Do not write the textarea's value back on native input: even a transient
+  // stale value can reset the selection, undo history and scroll position.
+  function syncTextarea(element, value) {
+    if (element && element.value !== value) element.value = value;
+  }
+  $: syncTextarea(editorEl, localContent);
+
+  // Initialize only when the rich editor is mounted, not when the user
+  // clears its contents or changes the local draft.
+  function initializeRichText(element) {
+    element.innerHTML = renderMarkdown(localContent);
+    lastRichHtml = element.innerHTML;
   }
 
   function handleInput(e) {
@@ -129,7 +139,6 @@
           aria-label="Document Markdown"
           class="editor-textarea"
           bind:this={editorEl}
-          value={localContent}
           on:input={handleInput}
           placeholder="Write markdown here..."
           spellcheck="false"
@@ -184,6 +193,7 @@
     <div
       class="richtext-editor"
       bind:this={richTextEl}
+      use:initializeRichText
       contenteditable="true"
       on:input={handleRichTextInput}
       on:blur={handleRichTextInput}
