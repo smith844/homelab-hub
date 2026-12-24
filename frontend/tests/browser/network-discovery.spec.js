@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 
-test('network discovery reconciles across the whole inventory and stays read-only', async ({page}) => {
+for (const proxy of [false, true]) test(`network discovery reconciles across the whole inventory and stays read-only (${proxy?'proxy':'token'})`, async ({page}) => {
   let starts = 0, reconciliations = 0, refreshes = 0, scanRequest, reconcileRequest;
   const scanId = '12345678-1234-1234-1234-123456789abc';
   const completedScan = {
@@ -129,6 +129,7 @@ test('network discovery reconciles across the whole inventory and stays read-onl
   await page.route('**/api/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    if (path === '/api/auth-mode') return route.fulfill({json: {mode: proxy ? 'proxy' : 'token'}});
     if (request.method() === 'GET' && path === '/api/network-discovery/config') {
       return route.fulfill({json: {
         configured: true, approved_ranges: ['192.168.1.0/24'], default_ports: '443,80',
@@ -142,7 +143,7 @@ test('network discovery reconciles across the whole inventory and stays read-onl
     }
     if (request.method() === 'POST' && path === '/api/network-discovery/unifi/refresh') {
       refreshes++;
-      expect(request.headers()['x-admin-token']).toBe('browser-fixture-only');
+      expect(request.headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
       return route.fulfill({json: {unifi: {...unifiStatus, last_success: '2026-11-03T10:05:00Z'}}});
     }
     if (request.method() === 'POST' && path === '/api/network-discovery/scan') {
@@ -155,7 +156,7 @@ test('network discovery reconciles across the whole inventory and stays read-onl
     }
     if (request.method() === 'POST' && path === '/api/network-discovery/reconcile') {
       reconciliations++;
-      expect(request.headers()['x-admin-token']).toBe('browser-fixture-only');
+      expect(request.headers()['x-admin-token']).toBe(proxy ? undefined : 'browser-fixture-only');
       reconcileRequest = request.postDataJSON();
       return route.fulfill({json: comparison});
     }
@@ -165,11 +166,15 @@ test('network discovery reconciles across the whole inventory and stays read-onl
   await page.goto('/#/network-discovery');
   await expect(page.getByRole('heading', {name: 'Network discovery'})).toBeVisible();
   await expect(page.getByLabel('Approved target range')).toHaveValue('192.168.1.0/24');
-  await expect(page.getByRole('button', {name: /Start host discovery scan/})).toBeDisabled();
-
-  await page.getByLabel('Network discovery admin token').fill('browser-fixture-only');
-  await page.getByRole('button', {name: 'Save session token'}).click();
-  await expect(page.getByText('Admin token saved for this browser session')).toBeVisible();
+  if (proxy) {
+    await expect(page.getByRole('button', {name: /Start host discovery scan/})).toBeEnabled();
+    await expect(page.getByLabel('Network discovery admin token')).toHaveCount(0);
+  } else {
+    await expect(page.getByRole('button', {name: /Start host discovery scan/})).toBeDisabled();
+    await page.getByLabel('Network discovery admin token').fill('browser-fixture-only');
+    await page.getByRole('button', {name: 'Save session token'}).click();
+    await expect(page.getByText('Admin token saved for this browser session')).toBeVisible();
+  }
   await page.getByLabel('Scan type').selectOption('services');
   await page.getByLabel('TCP ports').fill('443,80');
   await page.getByRole('button', {name: 'Start discovery + service scan'}).click();
@@ -182,7 +187,7 @@ test('network discovery reconciles across the whole inventory and stays read-onl
   await expect(page.getByRole('heading', {name: /UniFi-only known devices/})).toBeVisible();
   await expect(page.getByText('Last successful refresh: 2026-11-03T10:00:00Z')).toBeVisible();
   expect(starts).toBe(1);
-  expect(scanRequest.token).toBe('browser-fixture-only');
+  expect(scanRequest.token).toBe(proxy ? undefined : 'browser-fixture-only');
   expect(scanRequest.body).toEqual({target: '192.168.1.0/24', scan_type: 'services', ports: '443,80'});
   expect(reconciliations).toBe(1);
   expect(reconcileRequest.scan.scan_id).toBe(scanId);

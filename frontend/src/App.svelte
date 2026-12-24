@@ -1,5 +1,8 @@
 <script>
   import Router from "svelte-spa-router";
+  import { onMount } from "svelte";
+  import { loadAdminMode } from "./lib/admin.js";
+  onMount(loadAdminMode);
   import { wrap } from "svelte-spa-router/wrap";
   import Layout from "./components/Layout.svelte";
   import InventoryPage from "./pages/InventoryPage.svelte";

@@ -2,7 +2,7 @@
   import { params } from 'svelte-spa-router';
   import { onMount, onDestroy } from 'svelte';
   import { get, post, del } from '../lib/api.js';
-  import { adminHeaders, getAdminToken, setAdminToken } from '../lib/admin.js';
+  import { adminHeaders, getAdminToken, setAdminToken, proxyAuth } from '../lib/admin.js';
   import { addToast } from '../lib/stores.js';
   import { readPreference, savePreference } from '../lib/preferences.js';
   import { documentSaves as saves, subscribeDocumentSaves } from '../lib/documentSession.js';
@@ -104,7 +104,7 @@
 <div class="docs-page" style="--document-list-width: {listWidth}px">
   <aside class="doc-list" bind:this={listEl} aria-label="Documents">
     <div class="doc-list-header"><div><h1>Documents</h1><small>Your homelab reference notes</small></div><button class="outline small" on:click={createDoc}>+ New</button></div>
-    {#if writeAuth}
+    {#if writeAuth && $proxyAuth === false}
       <label class="search-label">Admin token for edits<input type="password" bind:value={adminToken} autocomplete="off" on:input={() => setAdminToken(adminToken)} placeholder="Enter token to edit" /></label>
     {/if}
     <label class="search-label">Find a document<input type="search" bind:value={search} placeholder="Search titles…" /></label>

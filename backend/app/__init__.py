@@ -14,12 +14,20 @@ def create_app(config_class=Config):
 
     db.init_app(app)
 
-    # Enable CORS for development
-    try:
-        from flask_cors import CORS
-        CORS(app)
-    except ImportError:
-        pass
+    from .services.admin_auth import install_proxy_auth
+    install_proxy_auth(app)
+
+    # Keep legacy development CORS; proxy-authenticated browsers are same-origin.
+    if app.config.get("AUTH_MODE") != "proxy":
+        try:
+            from flask_cors import CORS
+            CORS(app)
+        except ImportError:
+            pass
+
+    @app.get("/api/auth-mode")
+    def auth_mode():
+        return jsonify(mode=app.config.get("AUTH_MODE", "token"))
 
     # Register blueprints
     from .routes import register_blueprints

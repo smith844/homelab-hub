@@ -1,7 +1,7 @@
 <script>
   import { onDestroy, onMount } from 'svelte';
   import { get, post } from '../lib/api.js';
-  import { adminHeaders, getAdminToken, setAdminToken } from '../lib/admin.js';
+  import { adminHeaders, getAdminToken, setAdminToken, proxyAuth } from '../lib/admin.js';
   import { addToast } from '../lib/stores.js';
   import {
     clearScanState,
@@ -40,6 +40,7 @@
   let appQueries = {};
   let tokenSaved = false;
   let savedToken = getAdminToken(), token = savedToken;
+  $: canWrite = $proxyAuth === true || ($proxyAuth === false && Boolean(savedToken));
   const value = v => v === null || v === undefined || v === '' ? '(not recorded)' : String(v);
   const matchLabels = {
     matched: 'Matched', plausible: 'Plausible / review', shared: 'Shared endpoint',
@@ -59,7 +60,7 @@
   $: networks = networksFromResult(comparison);
   $: unifi = unifiStatus || comparison?.unifi || {};
   $: scanActive = isScanActive(scan);
-  $: canStart = Boolean(activeTarget && config?.configured && savedToken &&
+  $: canStart = Boolean(activeTarget && config?.configured && canWrite &&
     !scanning && !restoring && !scanActive);
 
 
@@ -145,7 +146,7 @@
   }
 
   async function startScan() {
-    if (!savedToken) { error = 'Save the admin token before starting a scan.'; return; }
+    if (!canWrite) { error = 'Authentication is required before starting a scan.'; return; }
     if (!activeTarget) { error = 'Choose or enter an approved target.'; return; }
     if (scanActive) { error = 'A scan is already running; wait for it to finish before starting another.'; return; }
     stopPolling(); error = ''; scanNotice = ''; scanExpired = false;
@@ -204,7 +205,7 @@
   }
 
   async function refreshUnifi() {
-    if (!savedToken) { unifiError = 'Save the admin token before refreshing UniFi.'; return; }
+    if (!canWrite) { unifiError = 'Authentication is required before refreshing UniFi.'; return; }
     unifiLoading = true; unifiError = '';
     try {
       const result = await post('/network-discovery/unifi/refresh', {},
@@ -269,8 +270,8 @@
     {#if unifi.error}<p role="alert">{unifi.error}</p>{/if}
     {#if unifiError}<p role="alert">{unifiError}</p>{/if}
     <div class="controls">
-      <button class="secondary outline" on:click={refreshUnifi} disabled={!savedToken || unifiLoading || !unifi.configured}>{unifiLoading ? 'Refreshing UniFi...' : 'Refresh UniFi observations'}</button>
-      {#if !savedToken}<small>Save the admin token below to refresh.</small>{/if}
+      <button class="secondary outline" on:click={refreshUnifi} disabled={!canWrite || unifiLoading || !unifi.configured}>{unifiLoading ? 'Refreshing UniFi...' : 'Refresh UniFi observations'}</button>
+      {#if $proxyAuth === false && !canWrite}<small>Save the admin token below to refresh.</small>{/if}
     </div>
   </article>
 
@@ -294,7 +295,7 @@
       <button on:click={startScan} disabled={!canStart}>Start {scanType === 'services' ? 'discovery + service' : 'host discovery'} scan</button>
       {#if scan}<button class="secondary outline" on:click={clearScan} disabled={scanning}>Clear results</button>{/if}
     </div>
-    {#if !savedToken}<small>Save the admin token below before starting a scan.</small>{/if}
+    {#if $proxyAuth === false && !canWrite}<small>Save the admin token below before starting a scan.</small>{/if}
     {#if !config?.approved_ranges?.length}<small>No approved ranges are configured; scans are disabled.</small>{/if}
     {#if scanActive}<small>A scan is already running; duplicate submissions are disabled until it finishes.</small>{/if}
   </article>
@@ -494,6 +495,7 @@
     {/if}
   {/if}
 
+  {#if $proxyAuth === false}
   <article>
     <h2>Administrative access</h2>
     <p>Starting a scan requires the configured server admin token. It is stored only in this browser session. Matching and comparison remain read-only and separate from inventory edits and map changes.</p>
@@ -503,6 +505,7 @@
     </div>
     {#if tokenSaved}<small>Token saved for this browser session.</small>{/if}
   </article>
+  {/if}
 </section>
 <style>
   .network-discovery { max-width: 1280px; }

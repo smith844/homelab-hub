@@ -4,7 +4,7 @@
   const previewValue = (value) => value === undefined || value === null ? "(empty)" : typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
   import { get, post, put, del } from "../lib/api.js";
   import { addToast } from "../lib/stores.js";
-  import { adminHeaders, getAdminToken, setAdminToken } from "../lib/admin.js";
+  import { adminHeaders, getAdminToken, setAdminToken, proxyAuth } from "../lib/admin.js";
 
   let data = { hosts: [], groups: [], apps: [], unmatched: [] };
   let loading = true;
@@ -37,7 +37,7 @@
 
   onMount(load);
 
-  $: canWrite = Boolean(token.trim());
+  $: canWrite = $proxyAuth === true || ($proxyAuth === false && Boolean(token.trim()));
   $: creatableHosts = data.hosts.filter((host) => host.key);
   $: visibleGroups = selectedHost === "*"
     ? data.groups
@@ -77,7 +77,7 @@
   }
 
   function requireToken() {
-    if (!token.trim()) {
+    if (!canWrite) {
       addToast("Enter and save the admin token before making changes", "error");
       return false;
     }
@@ -259,6 +259,7 @@
     FolderView assignments stay intact; manual choices always win.
   </p>
 
+  {#if $proxyAuth === false}
   <article class="access-card">
     <h2>Administrative access</h2>
     <p>
@@ -273,6 +274,7 @@
       {canWrite ? "Writes enabled for this browser session." : "Writes are disabled until a token is saved."}
     </p>
   </article>
+  {/if}
 
   {#if error}
     <p role="alert">{error}</p>

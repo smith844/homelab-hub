@@ -15,6 +15,11 @@ class Config:
     MAX_CONTENT_LENGTH = 5 * 1024 * 1024
     # Administrative token for management writes. When empty, writes are disabled.
     ADMIN_TOKEN = (os.environ.get("HLH_ADMIN_TOKEN") or os.environ.get("ADMIN_TOKEN") or "").strip()
+    # Optional authenticated reverse-proxy mode, fail closed without all settings.
+    AUTH_MODE = (os.environ.get("HLH_AUTH_MODE") or "token").strip()
+    PROXY_SECRET = (os.environ.get("HLH_PROXY_SECRET") or "").strip()
+    PROXY_USER = (os.environ.get("HLH_PROXY_USER") or "").strip()
+    PROXY_ORIGIN = (os.environ.get("HLH_PROXY_ORIGIN") or "").strip()
     # Optional read-only FolderView Plus configuration for server-side sync.
     FOLDERVIEW_CONFIG_PATH = (os.environ.get("FOLDERVIEW_CONFIG_PATH") or "").strip() or None
     # Separate, restricted Nmap scanner service. Scanning stays disabled until

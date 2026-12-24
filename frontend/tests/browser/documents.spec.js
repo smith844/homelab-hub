@@ -1,15 +1,17 @@
 import {test, expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 const title = 'Betty — Docker applications, storage paths and recovery reference';
-async function setup(page, {theme='dark',failSave=false,writeAuth=false}={}) {
+async function setup(page, {theme='dark',failSave=false,writeAuth=false,proxy=false}={}) {
   const docs = [{id:1,title,content:'# Service notes\n\nUseful notes for Betty.\n\n## Configuration\n\n- DNS\n- Storage\n\n| Setting | Value |\n| --- | --- |\n| Host | Betty |\n\n```sh\nprintf "<configuration>"\n```'}, {id:2,title:'Blackbox — Proxmox backup and restore',content:'## Recovery\n\nSecond document.'}];
   const writes=[];
   await page.addInitScript(theme => localStorage.setItem('hlh.theme',JSON.stringify(theme)),theme);
   await page.route('https://cdn.jsdelivr.net/**', route => route.fulfill({contentType:'text/css',body:readFileSync('node_modules/@picocss/pico/css/pico.min.css')}));
+  await page.route('**/api/auth-mode', route => route.fulfill({json:{mode:proxy?'proxy':'token'}}));
   await page.route('**/api/docs**',async route=>{
     const request=route.request(), match=new URL(request.url()).pathname.match(/\/docs\/(\d+)$/);
     const doc=match ? docs.find(d=>d.id===Number(match[1])) : null;
-    if(writeAuth && request.method()!=='GET' && request.headers()['x-admin-token']!=='test-document-token') {
+    if(proxy && request.method()!=='GET') expect(request.headers()['x-admin-token']).toBeUndefined();
+    if(writeAuth && !proxy && request.method()!=='GET' && request.headers()['x-admin-token']!=='test-document-token') {
       return route.fulfill({status:401,json:{error:'A valid administrative token is required'}});
     }
     if(request.method()==='POST') {const doc={id:3,title:'Untitled',content:''};docs.push(doc);return route.fulfill({status:201,json:{data:doc}});}
@@ -136,4 +138,16 @@ test('filesystem mode uses the shared admin token for edits, creation and deleti
   await page.getByRole('button',{name:'Delete document…',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Your homelab knowledge, in one place'})).toBeVisible();
   expect(docs).toHaveLength(2);
+});
+
+test('proxy session saves Markdown without a browser admin token',async({page})=>{
+  await page.addInitScript(()=>sessionStorage.setItem('hlh.adminToken','obsolete'));
+  const {docs}=await setup(page,{writeAuth:true,proxy:true});
+  await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('hlh.adminToken'))).toBeNull();
+  await expect(page.getByLabel('Admin token for edits')).toHaveCount(0);
+  await page.getByRole('button',{name:'Edit document',exact:true}).click();
+  await page.getByRole('textbox',{name:'Document Markdown'}).fill('Proxy authorised edit');
+  await page.getByRole('button',{name:'Done editing',exact:true}).click();
+  await expect(page.locator('.document-body')).toHaveText('Proxy authorised edit');
+  expect(docs[0].content).toBe('Proxy authorised edit');
 });

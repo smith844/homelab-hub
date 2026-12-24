@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { del, get, post } from '../lib/api.js';
-  import { adminHeaders, getAdminToken, setAdminToken } from '../lib/admin.js';
+  import { adminHeaders, getAdminToken, setAdminToken, proxyAuth } from '../lib/admin.js';
   import { addToast } from '../lib/stores.js';
   import { FILTERS, changedFieldCount, filterContainers, summarizeReport } from '../lib/reconciliationView.js';
 
@@ -10,6 +10,7 @@
   let filter = 'all', query = '', busyWrites = false;
   let exclusionName = '', exclusionReason = '';
   let savedToken = getAdminToken(), token = savedToken;
+  $: canWrite = $proxyAuth === true || ($proxyAuth === false && Boolean(savedToken));
   let tokenSaved = false;
   const value = v => v === null || v === undefined || v === '' ? '(not recorded)' : String(v);
   const labels = {matched: 'Matched', older_observation: 'Older than recorded observation', missing_inventory: 'Missing from inventory', duplicate: 'Potential duplicate', confirmed_absent: 'Absent in this snapshot', excluded: 'Excluded from warnings', unknown: 'Unknown', unmatched: 'Unmatched', unverified: 'Unverified'};
@@ -179,7 +180,7 @@
                 <td>{#each item.fields as field}<div>{field.field}: {value(field.before)} → {value(field.after)}</div>{/each}</td></tr>{/each}
             </tbody></table></div>
           </details>
-          <button on:click={applyBulk} disabled={loading || !savedToken}>Apply bulk update</button>
+          <button on:click={applyBulk} disabled={loading || !canWrite}>Apply bulk update</button>
           <button class="secondary outline" on:click={() => bulkPreview = null}>Cancel bulk preview</button>
         </div>
       {/if}
@@ -217,7 +218,7 @@
           {:else if row.classification === 'excluded'}<span>Excluded from warnings. Remove it in the Excluded containers section.</span>
           {:else}<span>Read-only; resolve coverage or duplicate identities first.</span>{/if}
           {#if row.classification === 'missing_inventory' && report.scan.status === 'success' && report.scan.fresh}
-            <button class="secondary outline" on:click={() => addExclusionFor(row.container_name)} disabled={loading || busyWrites || !savedToken}>Exclude from warnings</button>
+            <button class="secondary outline" on:click={() => addExclusionFor(row.container_name)} disabled={loading || busyWrites || !canWrite}>Exclude from warnings</button>
           {/if}</td>
         </tr>
       {/each}
@@ -232,7 +233,7 @@
           {#each preview.plan.fields as field}<tr><td>{field.field}</td><td>{value(field.before)}</td><td>{value(field.after)}</td></tr>{/each}
         </tbody></table>
         <p>{preview.plan.group_override}</p><p>Preview expires in 10 minutes or after inventory/grouping changes. Server restart also invalidates it.</p>
-        <button on:click={apply} disabled={loading || !savedToken}>Apply reviewed change</button>
+        <button on:click={apply} disabled={loading || !canWrite}>Apply reviewed change</button>
         <button class="secondary outline" on:click={() => preview = null}>Cancel preview</button>
       </article>
     {/if}
@@ -249,15 +250,15 @@
       <form class="controls" on:submit|preventDefault={submitExclusion}>
         <input aria-label="Exclusion container name" bind:value={exclusionName} placeholder="Docker container name" />
         <input aria-label="Exclusion reason" bind:value={exclusionReason} placeholder="Reason (optional)" />
-        <button type="submit" disabled={busyWrites || !savedToken}>Add exclusion</button>
+        <button type="submit" disabled={busyWrites || !canWrite}>Add exclusion</button>
       </form>
-      {#if !savedToken}<small>Adding or removing exclusions requires the admin token.</small>{/if}
+      {#if $proxyAuth === false && !canWrite}<small>Adding or removing exclusions requires the admin token.</small>{/if}
       {#if exclusions.length}
         <div class="table-scroll"><table><thead><tr><th>Container</th><th>Reason</th><th>Snapshot</th><th>Action</th></tr></thead><tbody>
           {#each exclusions as item}<tr><td><strong>{item.container_name}</strong><small>{item.container_key}</small></td>
             <td>{item.reason || 'No reason recorded.'}</td>
             <td>{item.observed ? 'Observed in this snapshot' : 'Not observed'}</td>
-            <td><button class="secondary outline" on:click={() => removeExclusion(item)} disabled={busyWrites || !savedToken}>Remove exclusion</button></td></tr>{/each}
+            <td><button class="secondary outline" on:click={() => removeExclusion(item)} disabled={busyWrites || !canWrite}>Remove exclusion</button></td></tr>{/each}
         </tbody></table></div>
       {:else}<p>No exclusions for this host.</p>{/if}
     </article>
@@ -272,11 +273,13 @@
       </article>
     </div>
   {/if}
+  {#if $proxyAuth === false}
   <article><h2>Administrative access</h2>
     <p>Comparison and previews are read-only. Applying bulk updates or changing exclusions requires the configured server admin token. It is stored only in this browser session.</p>
     <div class="controls"><input type="password" aria-label="Reconciliation admin token" bind:value={token} placeholder="Admin token" /><button class="secondary outline" on:click={saveToken}>Save session token</button></div>
     {#if tokenSaved}<small>Token saved for this browser session.</small>{/if}
   </article>
+  {/if}
 </section>
 <style>
   .reconciliation { max-width: 1280px; }
